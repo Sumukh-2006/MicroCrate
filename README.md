@@ -14,6 +14,10 @@
 
 </div>
 
+## Watch it in under a minute
+
+https://github.com/user-attachments/assets/e370f149-0529-4bd4-8e2b-19c0b6fc9da2
+
 ## What it does
 
 Ever wondered what Docker does underneath? MicroCrate is a small version built from raw Linux system calls. It runs several isolated programs at once, saves their output and stops any that use too much memory.
