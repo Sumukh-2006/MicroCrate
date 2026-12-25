@@ -22,6 +22,7 @@ inside() { $mc run probe "$A" /bin/sh -- -c "$1" 2>/dev/null; }
 supervisor() { $mc supervisor 2>>/run/supervisor.log & sup=$!; n=0
 	while ! $mc ps >/dev/null 2>&1 && [ $n -lt 50 ]; do sleep 0.1; n=$((n + 1)); done; }
 
+dmesg -c >/dev/null # boot messages, such as CPU security notices, are not ours
 insmod ./microcrate_monitor.ko || exit 1
 A=$(rootfs a) B=$(rootfs b) C=$(rootfs c)
 supervisor
