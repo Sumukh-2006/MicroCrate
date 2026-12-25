@@ -1,5 +1,7 @@
 # OS-Jackfruit
 
+> The original course report, kept as submitted. It describes the first version of the code, in the git history under `boilerplate/`. Several claims here turned out to be wrong when tested; [DESIGN.md](DESIGN.md) says which and what replaced them.
+
 ## Team Details
 
 
