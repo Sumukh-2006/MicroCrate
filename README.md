@@ -113,6 +113,6 @@ sudo build/microcrate stop one; sudo build/microcrate stop two
 
 > **Scope:** a learning project. Root inside a container is still root on the host, with fewer powers. Don't run untrusted code in it.
 
-## Who built it
+## Background
 
-**Surjo Sarkar** and [**Sumukh Shandilya**](https://github.com/Sumukh-2006), building on a [course starter project](docs/course-brief.md). The [original report](docs/course-report.md) is kept as submitted.
+Built by [**Sumukh Shandilya**](https://github.com/Sumukh-2006), starting from a [course brief and starter files](docs/course-brief.md). The [original report](docs/course-report.md) is kept as submitted.
