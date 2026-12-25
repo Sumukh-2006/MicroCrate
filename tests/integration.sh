@@ -11,8 +11,8 @@ check() { # name, expected, actual
 }
 rootfs() {
 	mkdir -p /r/$1/bin /r/$1/tmp; cp /bin/busybox /r/$1/bin/
-	for t in sh ls cat ps id seq sleep hostname mount true kill wc; do ln -sf busybox /r/$1/bin/$t; done
-	cp /mc/cpu_hog /mc/memory_hog /mc/escape /r/$1/; echo /r/$1
+	for t in dd rm grep sh ls cat ps id seq sleep hostname mount true kill wc; do ln -sf busybox /r/$1/bin/$t; done
+	cp /mc/cpu_hog /mc/memory_hog /mc/escape /mc/syscalls /r/$1/; echo /r/$1
 }
 state() { $mc ps | awk -v id="$1" '$1 == id { print $3 }'; }
 wait_for() { # id, state, tenths of a second
@@ -23,7 +23,7 @@ supervisor() { $mc supervisor 2>>/run/supervisor.log & sup=$!; n=0
 	while ! $mc ps >/dev/null 2>&1 && [ $n -lt 50 ]; do sleep 0.1; n=$((n + 1)); done; }
 
 dmesg -c >/dev/null # boot messages, such as CPU security notices, are not ours
-insmod ./microcrate_monitor.ko || exit 1
+insmod ./microcrate_monitor.ko && insmod ./overlay.ko || exit 1
 A=$(rootfs a) B=$(rootfs b) C=$(rootfs c)
 supervisor
 
@@ -40,6 +40,45 @@ check "dangerous capabilities are gone" 00000000000004fb "$(inside 'cat /proc/se
 check "sysrq-trigger is read-only" blocked "$(inside '(echo h > /proc/sysrq-trigger) 2>/dev/null && echo open || echo blocked')"
 check "own network, loopback only" lo "$(inside 'cat /proc/net/dev' | awk -F: 'NR > 2 { gsub(/ /, "", $1); print $1 }' | xargs)"
 $mc stop hold >/dev/null
+
+check "system call filter" filtered "$($mc run probe "$A" /syscalls 2>/dev/null)"
+check "the filter is what stops them" unfiltered "$([ "$(/mc/syscalls)" = filtered ] || echo unfiltered)"
+
+echo "== exec"
+in_box() { $mc exec box "$@"; }
+$mc start box "$A" /bin/sleep --hard-mib 40 -- 71 >/dev/null
+check "exec joins the container" "box 1" "$(in_box /bin/sh -- -c 'echo $(hostname) $(ps | grep -c "[s]leep 71")')"
+check "exec returns the exit code" 9 "$(in_box /bin/sh -- -c 'exit 9'; echo $?)"
+check "exec returns 128 + signal" 137 "$(in_box /bin/sh -- -c 'kill -9 $$'; echo $?)"
+check "exec passes input through" hello "$(echo hello | in_box /bin/cat)"
+check "exec reports a missing program" 1 "$(in_box /missing 2>/dev/null; echo $?)"
+check "exec is filtered too" filtered "$(in_box /syscalls)"
+check "exec drops capabilities too" 00000000000004fb "$(in_box /bin/cat -- /proc/self/status | awk '/CapEff/ { print $2 }')"
+$mc exec box /bin/sleep -- 72 & client=$!; sleep 0.5
+check "exec opens only stdin, stdout and stderr" "0 1 2" "$(ls /proc/$(pidof sleep | xargs -n1 | while read p; do grep -q 72 /proc/$p/cmdline && echo $p; done)/fd | xargs)"
+check "an exec program is in the container's cgroup" 3 "$(wc -l < /sys/fs/cgroup/microcrate/box/cgroup.procs)"
+kill -9 $client; sleep 0.5
+check "a program ends when its exec client dies" 0 "$(ps | grep -c '[s]leep 72')"
+$mc exec box /bin/sleep -- 73 & client=$!; sleep 0.5; kill -INT $client; wait $client
+check "Ctrl+C on exec ends it" "130 0" "$? $(sleep 0.3; ps | grep -c '[s]leep 73')"
+check "the container survives all that" running "$(state box)"
+in_box /memory_hog -- 4 20 >/dev/null; check "memory used by exec counts" memory-limit "$(wait_for box memory-limit 50)"
+$mc exec box /bin/true 2>/dev/null; check "exec into a stopped container is an error" 1 $?
+$mc start box "$A" /bin/sleep -- 71 >/dev/null; $mc exec box /bin/sleep -- 74 & client=$!; sleep 0.5; $mc stop box >/dev/null; wait $client
+check "stopping the container ends its exec programs" 137 $?
+check "no helpers are left" "stopped 0" "$(wait_for box stopped 30) $(ls /proc/$sup/task/$sup/children >/dev/null 2>&1 && wc -w < /proc/$sup/task/$sup/children)"
+
+echo "== overlay"
+$mc start o1 "$A" /bin/sh --overlay -- -c 'echo one > /made; rm /cpu_hog; sleep 75' >/dev/null
+$mc start o2 "$A" /bin/sh --overlay -- -c 'sleep 75' >/dev/null; sleep 0.5
+check "two containers share one rootfs" "running running" "$(state o1) $(state o2)"
+check "each sees only its own changes" "one /cpu_hog" "$($mc exec o1 /bin/cat -- /made) $($mc exec o2 /bin/ls -- /cpu_hog /made 2>/dev/null)"
+check "the rootfs itself is unchanged" "/r/a/cpu_hog" "$(ls /r/a/cpu_hog /r/a/made 2>/dev/null)"
+$mc start o3 "$A" /bin/true >/dev/null 2>&1; check "a writable container cannot join them" 1 $?
+$mc exec o1 /bin/dd -- if=/dev/zero of=/big bs=1M count=100 2>/dev/null; check "files kept in memory are capped" 1 $?
+$mc stop o1 >/dev/null; $mc stop o2 >/dev/null; wait_for o1 stopped 30 >/dev/null; wait_for o2 stopped 30 >/dev/null
+check "changes are gone after a restart" 0 "$($mc run o1 "$A" /bin/ls --overlay -- / 2>/dev/null | grep -c made)"
+check "nothing is left on the host" "0 0" "$(ls /run/mc/layer | wc -l) $(grep -c 'mc/layer' /proc/mounts)"
 
 echo "== lifecycle"
 $mc run probe "$A" /bin/sh -- -c 'exit 7' 2>/dev/null; check "run returns the exit code" 7 $?
@@ -98,6 +137,15 @@ $mc start forks "$A" /bin/sh --hard-mib 1500 -- -c '(i=0; while [ $i -lt 600 ]; 
 now=$(cat /sys/fs/cgroup/microcrate/forks/pids.current)
 check "a fork bomb stops at 512 processes" "running yes" "$(state forks) $([ "$now" -ge 505 ] && [ "$now" -le 512 ] && echo yes || echo $now)"
 $mc stop forks >/dev/null; wait_for forks stopped 60 >/dev/null
+
+echo "== cpu"
+$mc start half "$A" /cpu_hog --cpus 0.5 -- 60 >/dev/null; sleep 1
+used() { awk '/^usage_usec/ { print $2 }' /sys/fs/cgroup/microcrate/half/cpu.stat; }
+u1=$(used); t1=$(cut -d' ' -f1 /proc/uptime); sleep 4; u2=$(used); t2=$(cut -d' ' -f1 /proc/uptime)
+share=$(echo "$u1 $u2 $t1 $t2" | awk '{ printf "%d", ($2 - $1) / ($4 - $3) / 10000 }')
+check "--cpus 0.5 gets half a CPU" yes "$([ $share -ge 45 ] && [ $share -le 55 ] && echo yes || echo $share%)"
+$mc stop half >/dev/null; wait_for half stopped 30 >/dev/null
+$mc start half "$A" /bin/true --cpus 0 >/dev/null 2>&1; check "a zero cap is refused" 2 $?
 
 echo "== shutdown"
 rmmod microcrate_monitor 2>/dev/null; check "the module cannot be unloaded while in use" 1 $?
