@@ -122,6 +122,7 @@ echo "== kernel log"
 # The cgroup tests make the kernel print an out-of-memory report with a call trace.
 # Those are expected, one per kill; a trace from anything else is not.
 check "every kernel trace is one of the expected memory reports" "$(dmesg | grep -c 'invoked oom-killer')" "$(dmesg | grep -ci 'call trace')"
+dmesg | grep -E 'microcrate_monitor: loading|BUG|WARNING:|Oops|soft lockup|hung task' | sed 's/^/      log: /'
 check "the kernel log has no bugs or warnings" 0 "$(dmesg | grep -cE 'BUG|WARNING:|Oops|soft lockup|hung task')"
 
 echo "$passed passed, $failed failed"
