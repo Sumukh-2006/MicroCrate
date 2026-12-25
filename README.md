@@ -16,9 +16,9 @@
 
 </div>
 
-## Watch it in under a minute
+## Watch how it works
 
-https://github.com/user-attachments/assets/5ab33a8d-bc2f-4dc2-9452-aba7b204d5df
+https://github.com/user-attachments/assets/5d107193-100f-4eab-a8f5-a59a8417056c
 
 ## What it does
 
