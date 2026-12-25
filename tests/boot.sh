@@ -5,6 +5,8 @@ cp -r /src /work; cd /work; rm -rf build
 version=$(ls /lib/modules | head -1)
 make -s user LDFLAGS=-static CFLAGS='-O2 -g -Werror'
 gcc -O2 -static -o build/escape tests/escape.c
+gcc -O2 -static -o build/syscalls tests/syscalls.c
+zstd -dq "/lib/modules/$version/kernel/fs/overlayfs/overlay.ko.zst" -o build/overlay.ko
 make -s module KDIR="/lib/modules/$version/build" 2>&1 | grep -E 'error|warning: [^t]' || true
 
 root=/image; mkdir -p $root/{bin,proc,sys,dev,mc}
