@@ -90,7 +90,7 @@ static uint64_t get(int dir, const char *file, const char *key)
 	return strtoull(at, NULL, 10);
 }
 
-static int open_group(const char *id)
+int cgroup_open(const char *id)
 {
 	char path[sizeof(CGROUP_ROOT) + MC_ID_LEN + 1];
 
@@ -140,7 +140,7 @@ int cgroup_create(const struct request *r, int limit_memory)
 	snprintf(path, sizeof(path), CGROUP_ROOT "/%s", r->id);
 	if (mkdir(path, 0755) < 0 && errno != EEXIST)
 		return -1;
-	int dir = open_group(r->id);
+	int dir = cgroup_open(r->id);
 	if (dir < 0)
 		return -1;
 
@@ -149,6 +149,10 @@ int cgroup_create(const struct request *r, int limit_memory)
 	snprintf(value, sizeof(value), "%d", r->nice);
 	int bad = put(dir, "pids.max", MAX_PIDS) < 0 || put(dir, "cpu.weight.nice", value) < 0;
 
+	if (r->cpu_milli) { /* microseconds of CPU time per 100 ms */
+		snprintf(value, sizeof(value), "%u 100000", r->cpu_milli * 100);
+		bad |= put(dir, "cpu.max", value) < 0;
+	}
 	if (limit_memory) {
 		snprintf(value, sizeof(value), "%" PRIu64, r->hard_bytes);
 		bad |= put(dir, "memory.max", value) < 0;
@@ -168,7 +172,7 @@ int cgroup_create(const struct request *r, int limit_memory)
 
 int cgroup_usage(const char *id, struct usage *u)
 {
-	int dir = open_group(id);
+	int dir = cgroup_open(id);
 	if (dir < 0)
 		return -1;
 	u->bytes = get(dir, "memory.current", NULL);

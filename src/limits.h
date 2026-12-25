@@ -21,6 +21,7 @@ int module_usage(int fd, const char *id, int final, struct usage *u);
 int cgroup_setup(void); /* 0 if cgroup v2 can be used */
 void cgroup_teardown(void);
 int cgroup_create(const struct request *r, int limit_memory); /* directory fd */
+int cgroup_open(const char *id); /* directory fd, or -1 */
 int cgroup_usage(const char *id, struct usage *u);
 void cgroup_remove(const char *id);
 
