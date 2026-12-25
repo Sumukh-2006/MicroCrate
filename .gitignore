@@ -1,10 +1,7 @@
 solved
 
 # Build artifacts (user-space)
-boilerplate/engine
-boilerplate/memory_hog
-boilerplate/cpu_hog
-boilerplate/io_pulse
+build/
 
 # Kernel module build artifacts
 *.ko
@@ -24,9 +21,6 @@ rootfs-*/
 # Logs
 *.log
 logs/
-
-# Runtime socket
-/tmp/mini_runtime.sock
 
 # Editor / OS junk
 *.swp

@@ -1,0 +1,23 @@
+name: Tests
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: make user CFLAGS="-O2 -g -Werror"
+      # ThreadSanitizer cannot start with this image's default address randomisation.
+      - run: sudo sysctl vm.mmap_rnd_bits=28
+      - run: make unit
+
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: make test
