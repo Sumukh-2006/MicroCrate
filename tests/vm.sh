@@ -4,6 +4,6 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 image=${MICROCRATE_IMAGE:-microcrate-test}
-docker image inspect "$image" >/dev/null 2>&1 || docker build -t "$image" tests
+docker build -q -t "$image" tests >/dev/null # instant when nothing changed
 kvm=(); [[ -e /dev/kvm ]] && kvm=(--device /dev/kvm)
 docker run --rm ${kvm[@]+"${kvm[@]}"} -v "$PWD:/src:ro" "$image" bash /src/tests/boot.sh "${1:-test}"

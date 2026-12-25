@@ -24,6 +24,7 @@
 #include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -52,12 +53,21 @@ struct container {
 	int stop_requested;
 	int64_t kill_at_ms; /* 0 when no stop is pending */
 	int run_client;     /* waiting for our exit status, or -1 */
+	int overlay, nice, cpu;
+};
+
+/* An `exec` in progress. */
+struct session {
+	struct session *next;
+	pid_t helper;
+	int client; /* -1 once the client has gone */
 };
 
 static struct {
 	int epoll, listener, signals, drained[2], module, cgroups;
 	int stopping;
 	struct container *containers;
+	struct session *sessions;
 	struct logpipe logs;
 } S;
 
@@ -82,6 +92,12 @@ int socket_path(char *buf, unsigned long len)
 }
 
 /* ---- replies ---- */
+
+static int watch(int fd)
+{
+	struct epoll_event e = { .events = EPOLLIN, .data.fd = fd };
+	return epoll_ctl(S.epoll, EPOLL_CTL_ADD, fd, &e);
+}
 
 static void send_reply(int client, struct reply *r, int pass_fd)
 {
@@ -218,15 +234,44 @@ static int valid_id(const char id[MC_ID_LEN])
 	       strspn(id, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == n;
 }
 
+static int valid_args(const struct request *r)
+{
+	return r->args_len > 0 && r->args_len <= ARGS_MAX && r->args[0] != '\0' &&
+	       r->args[r->args_len - 1] == '\0';
+}
+
+static void split_args(struct request *r, char **argv)
+{
+	for (char *a = r->args; a < r->args + r->args_len; a += strlen(a) + 1)
+		*argv++ = a;
+}
+
+/* Exec closes the report pipe without a word. Anything else sends the step that
+ * failed, which this returns, with errno set. */
+static const char *await_exec(int report, struct launch_error *e)
+{
+	ssize_t n;
+
+	while ((n = read(report, e, sizeof(*e))) < 0 && errno == EINTR)
+		;
+	if (n != (ssize_t)sizeof(*e))
+		return NULL;
+	errno = e->err;
+	return e->step;
+}
+
 static const char *check(struct request *r, struct stat *root)
 {
-	if (r->args_len == 0 || r->args_len > ARGS_MAX || r->args[0] == '\0' ||
-	    r->args[r->args_len - 1] != '\0')
+	if (!valid_args(r))
 		return "bad program arguments";
 	if (strnlen(r->rootfs, PATH_MAX) == PATH_MAX || r->rootfs[0] != '/')
 		return "bad rootfs path";
 	if (r->nice < -20 || r->nice > 19 || r->cpu < -1 || r->cpu >= 1024 || r->enforcer > ENFORCE_NONE)
 		return "option out of range";
+	if (r->cpu_milli && (r->cpu_milli < 10 || r->cpu_milli > 1024000))
+		return "option out of range";
+	if (r->overlay && strpbrk(r->rootfs, ",:\\"))
+		return "an overlay path cannot contain a comma, colon or backslash";
 	if (r->hard_bytes == 0 || r->soft_bytes > r->hard_bytes)
 		return "the soft limit must not exceed the hard limit";
 	if (stat(r->rootfs, root) < 0 || !S_ISDIR(root->st_mode))
@@ -240,9 +285,12 @@ static const char *check(struct request *r, struct stat *root)
 	if (c && !finished(c))
 		return "a container with this id is still running";
 	for (c = S.containers; c; c = c->next)
-		if (!finished(c) && c->root_dev == root->st_dev && c->root_ino == root->st_ino)
+		if (!finished(c) && c->root_dev == root->st_dev && c->root_ino == root->st_ino &&
+		    !(c->overlay && r->overlay))
 			return "another container is using this rootfs";
 
+	if (r->cpu_milli && !S.cgroups)
+		return "a CPU cap needs cgroups, which are not available here";
 	if (r->enforcer == ENFORCE_AUTO)
 		r->enforcer = S.module >= 0 ? ENFORCE_MODULE : ENFORCE_CGROUP;
 	/* Never start without the limit that was asked for. */
@@ -278,9 +326,7 @@ static struct container *launch(struct request *r, char *why, size_t why_len)
 
 	if (!c || !l)
 		goto fail;
-	size_t argc = 0;
-	for (char *a = r->args; a < r->args + r->args_len; a += strlen(a) + 1)
-		l->argv[argc++] = a;
+	split_args(r, l->argv);
 
 	step = "create pipes";
 	if (pipe2(out, O_CLOEXEC) < 0 || pipe2(gate, O_CLOEXEC) < 0 || pipe2(report, O_CLOEXEC) < 0)
@@ -297,6 +343,15 @@ static struct container *launch(struct request *r, char *why, size_t why_len)
 	l->gate_fd = gate[0];
 	l->report_fd = report[1];
 	l->cgroup_fd = cgroup;
+	char layer[PATH_MAX];
+	if (r->overlay) {
+		snprintf(layer, sizeof(layer), "%s/layer", state_dir());
+		l->layer = layer;
+		/* The kernel module does not see files kept in memory, so cap them. */
+		snprintf(l->layer_opts, sizeof(l->layer_opts), "mode=755,size=%" PRIu64, r->hard_bytes);
+		snprintf(l->overlay_opts, sizeof(l->overlay_opts),
+			 "lowerdir=%s,upperdir=upper,workdir=work", r->rootfs);
+	}
 	step = "clone";
 	if ((pid = container_clone(l)) < 0)
 		goto fail;
@@ -308,18 +363,14 @@ static struct container *launch(struct request *r, char *why, size_t why_len)
 	if (r->enforcer == ENFORCE_MODULE && module_watch(S.module, r, pid) < 0)
 		goto fail;
 
-	/* The limits are in place, so open the gate. Exec closes the report pipe
-	 * without a word; anything else sends us the step that failed. */
+	/* The limits are in place, so open the gate. */
 	struct launch_error e;
 	step = "start";
 	if (write(gate[1], "", 1) != 1)
 		goto fail;
-	ssize_t n;
-	while ((n = read(report[0], &e, sizeof(e))) < 0 && errno == EINTR)
-		;
-	if (n == sizeof(e)) {
-		errno = e.err;
-		step = e.step;
+	const char *failed = await_exec(report[0], &e);
+	if (failed) {
+		step = failed;
 		goto fail;
 	}
 
@@ -331,6 +382,9 @@ static struct container *launch(struct request *r, char *why, size_t why_len)
 	c->soft_bytes = r->soft_bytes;
 	c->hard_bytes = r->hard_bytes;
 	c->enforcer = r->enforcer;
+	c->overlay = (int)r->overlay;
+	c->nice = r->nice;
+	c->cpu = r->cpu;
 	c->run_client = -1;
 	step = "start log thread";
 	if (logpipe_attach(&S.logs, &c->log, out[0], log) < 0)
@@ -371,6 +425,116 @@ fail:
 	return NULL;
 }
 
+/* ---- exec ---- */
+
+/* Returns 0 if the session started, or -1 with a message in `why`. */
+static int enter(int client, struct request *r, const int io[3], char *why, size_t why_len)
+{
+	struct container *c = find(r->id);
+	const char *step = NULL;
+
+	if (!c || c->reaped)
+		step = "it is not running";
+	else if (!valid_args(r))
+		step = "bad program arguments";
+	else if (io[0] < 0 || io[1] < 0 || io[2] < 0)
+		step = "the client did not send its input and output";
+	if (step) {
+		snprintf(why, why_len, "%s", step);
+		return -1;
+	}
+
+	struct session *s = calloc(1, sizeof(*s));
+	struct entry *e = calloc(1, sizeof(*e));
+	struct launch_error err;
+	int report[2] = { -1, -1 };
+	pid_t pid = -1;
+
+	step = "allocate";
+	if (!s || !e)
+		goto fail;
+	split_args(r, e->argv);
+	memcpy(e->io, io, sizeof(e->io));
+	e->nice = c->nice;
+	e->cpu = c->cpu;
+	e->cgroup_fd = e->pidfd = -1;
+	step = "create pipe";
+	if (pipe2(report, O_CLOEXEC) < 0)
+		goto fail;
+	e->report_fd = report[1];
+	step = "open the container"; /* not reaped yet, so the pid is still its own */
+	if ((e->pidfd = (int)syscall(SYS_pidfd_open, c->pid, 0)) < 0 ||
+	    (S.cgroups && (e->cgroup_fd = cgroup_open(c->id)) < 0))
+		goto fail;
+	step = "clone";
+	if ((pid = container_enter(e)) < 0)
+		goto fail;
+	close(report[1]), report[1] = -1;
+	if ((step = await_exec(report[0], &err)))
+		goto fail;
+
+	/* If the client goes away, so does its program. */
+	step = "watch the client";
+	if (watch(client) < 0)
+		goto fail;
+	s->helper = pid;
+	s->client = client;
+	s->next = S.sessions;
+	S.sessions = s;
+	close(report[0]);
+	close(e->pidfd);
+	close_if_open(e->cgroup_fd);
+	free(e);
+	return 0;
+
+fail:
+	snprintf(why, why_len, "%s: %s", step, strerror(errno));
+	if (pid > 0) {
+		kill(pid, SIGKILL);
+		waitpid(pid, NULL, 0);
+	}
+	close_if_open(report[0]);
+	close_if_open(report[1]);
+	if (e) {
+		close_if_open(e->pidfd);
+		close_if_open(e->cgroup_fd);
+	}
+	free(e);
+	free(s);
+	return -1;
+}
+
+static void end_session(pid_t helper, int status)
+{
+	for (struct session **p = &S.sessions; *p; p = &(*p)->next) {
+		struct session *s = *p;
+
+		if (s->helper != helper)
+			continue;
+		if (s->client >= 0) {
+			answer(s->client, WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status),
+			       1, "%s", "");
+			close(s->client);
+		}
+		*p = s->next;
+		free(s);
+		return;
+	}
+}
+
+/* Returns 1 if this descriptor belonged to an `exec` client, which has left. */
+static int client_left(int client)
+{
+	for (struct session *s = S.sessions; s; s = s->next)
+		if (s->client == client) {
+			close(client);
+			s->client = -1;
+			kill(s->helper, SIGKILL);
+			return 1;
+		}
+	return 0;
+}
+
 /* ---- commands ---- */
 
 static void list(int client)
@@ -405,7 +569,7 @@ static void list(int client)
 }
 
 /* Returns 1 if the connection must stay open. */
-static int handle(int client, struct request *r)
+static int handle(int client, struct request *r, const int io[3])
 {
 	struct container *c;
 	char why[256];
@@ -436,6 +600,12 @@ static int handle(int client, struct request *r)
 		if (r->command == CMD_START)
 			return 0;
 		c->run_client = client;
+		return 1;
+	case CMD_EXEC:
+		if (enter(client, r, io, why, sizeof(why)) < 0) {
+			answer(client, 1, 1, "cannot exec in %s: %s", r->id, why);
+			return 0;
+		}
 		return 1;
 	case CMD_STOP:
 		c = find(r->id);
@@ -468,12 +638,6 @@ static int handle(int client, struct request *r)
 
 /* ---- events ---- */
 
-static int watch(int fd)
-{
-	struct epoll_event e = { .events = EPOLLIN, .data.fd = fd };
-	return epoll_ctl(S.epoll, EPOLL_CTL_ADD, fd, &e);
-}
-
 static void on_connect(void)
 {
 	int client = accept4(S.listener, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
@@ -484,8 +648,22 @@ static void on_connect(void)
 static void on_client(int client)
 {
 	static struct request r;
-	ssize_t n = recv(client, &r, sizeof(r), MSG_DONTWAIT);
+	union { char buf[CMSG_SPACE(3 * sizeof(int))]; struct cmsghdr align; } ctl;
+	struct iovec iov = { &r, sizeof(r) };
+	struct msghdr m = {
+		.msg_iov = &iov, .msg_iovlen = 1, .msg_control = ctl.buf,
+		/* CMSG_LEN, not CMSG_SPACE: the padding has room for a fourth descriptor. */
+		.msg_controllen = CMSG_LEN(3 * sizeof(int)),
+	};
+	int io[3] = { -1, -1, -1 };
 
+	if (client_left(client))
+		return;
+	ssize_t n = recvmsg(client, &m, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
+	struct cmsghdr *c = n > 0 ? CMSG_FIRSTHDR(&m) : NULL;
+
+	if (c && c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS)
+		memcpy(io, CMSG_DATA(c), c->cmsg_len - CMSG_LEN(0));
 	if (n < 0 && (errno == EAGAIN || errno == EINTR))
 		return;
 	epoll_ctl(S.epoll, EPOLL_CTL_DEL, client, NULL);
@@ -493,9 +671,11 @@ static void on_client(int client)
 		if (n > 0)
 			answer(client, 1, 1, "malformed request");
 		close(client);
-	} else if (!handle(client, &r)) {
+	} else if (!handle(client, &r, io)) {
 		close(client);
 	}
+	for (int i = 0; i < 3; i++)
+		close_if_open(io[i]);
 }
 
 static void reap(void)
@@ -504,7 +684,8 @@ static void reap(void)
 	pid_t pid;
 
 	/* Signals of one kind merge, so one SIGCHLD can mean several exits. */
-	while ((pid = waitpid(-1, &status, WNOHANG)) > 0)
+	while ((pid = waitpid(-1, &status, WNOHANG)) > 0) {
+		end_session(pid, status);
 		for (struct container *c = S.containers; c; c = c->next)
 			if (c->pid == pid && !c->reaped) {
 				c->reaped = 1;
@@ -516,6 +697,7 @@ static void reap(void)
 				finish_if_done(c);
 				break;
 			}
+	}
 }
 
 static void on_signal(void)
@@ -573,7 +755,7 @@ static int all_finished(void)
 	for (struct container *c = S.containers; c; c = c->next)
 		if (!finished(c))
 			return 0;
-	return 1;
+	return S.sessions == NULL;
 }
 
 /* ---- setup ---- */
@@ -617,6 +799,9 @@ int supervisor_main(void)
 	if ((mkdir(state_dir(), 0700) < 0 && errno != EEXIST) || chmod(state_dir(), 0700) < 0)
 		return die(state_dir());
 	snprintf(path, sizeof(path), "%s/logs", state_dir());
+	if (mkdir(path, 0700) < 0 && errno != EEXIST)
+		return die(path);
+	snprintf(path, sizeof(path), "%s/layer", state_dir());
 	if (mkdir(path, 0700) < 0 && errno != EEXIST)
 		return die(path);
 	snprintf(path, sizeof(path), "%s/lock", state_dir());

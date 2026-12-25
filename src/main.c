@@ -29,6 +29,7 @@ static int usage(void)
 	      "  microcrate supervisor\n"
 	      "  microcrate start <id> <rootfs> <program> [options] [-- args...]\n"
 	      "  microcrate run   <id> <rootfs> <program> [options] [-- args...]\n"
+	      "  microcrate exec  <id> <program> [-- args...]\n"
 	      "  microcrate ps\n"
 	      "  microcrate logs <id>\n"
 	      "  microcrate stop <id>\n"
@@ -38,6 +39,8 @@ static int usage(void)
 	      "  --enforcer E   auto, module, cgroup or none (default auto)\n"
 	      "  --nice N       CPU priority, -20 to 19 (default 0)\n"
 	      "  --cpu N        stay on one CPU\n"
+	      "  --cpus N       use at most this much CPU time, such as 0.5\n"
+	      "  --overlay      share the rootfs; changes are dropped at exit\n"
 	      "  --host-net     share the host's network\n", stderr);
 	return 2;
 }
@@ -51,6 +54,17 @@ static int number(const char *text, long min, long max, long *out)
 	return errno || end == text || *end || *out < min || *out > max ? -1 : 0;
 }
 
+static int cpus(const char *text, uint32_t *milli)
+{
+	char *end;
+	double n = strtod(text, &end);
+
+	if (end == text || *end || !(n >= 0.01 && n <= 1024))
+		return -1;
+	*milli = (uint32_t)(n * 1000 + 0.5);
+	return 0;
+}
+
 static int add_arg(struct request *r, const char *arg)
 {
 	size_t len = strlen(arg) + 1;
@@ -59,6 +73,19 @@ static int add_arg(struct request *r, const char *arg)
 		return -1;
 	memcpy(r->args + r->args_len, arg, len);
 	r->args_len += (uint32_t)len;
+	return 0;
+}
+
+/* argv: <program> [-- args...] */
+static int parse_exec(struct request *r, int argc, char **argv)
+{
+	if (argv[0][0] != '/' || (argc > 1 && strcmp(argv[1], "--") != 0))
+		return usage();
+	for (int i = 0; i < argc; i++)
+		if (i != 1 && add_arg(r, argv[i]) < 0) {
+			fprintf(stderr, "too many arguments\n");
+			return 2;
+		}
 	return 0;
 }
 
@@ -97,6 +124,10 @@ static int parse_start(struct request *r, int argc, char **argv)
 			r->host_net = 1;
 			continue;
 		}
+		if (strcmp(opt, "--overlay") == 0) {
+			r->overlay = 1;
+			continue;
+		}
 		i++;
 		if (strcmp(opt, "--soft-mib") == 0 && number(value, 1, 1L << 30, &n) == 0) {
 			soft = n;
@@ -106,6 +137,8 @@ static int parse_start(struct request *r, int argc, char **argv)
 			r->nice = (int32_t)n;
 		} else if (strcmp(opt, "--cpu") == 0 && number(value, 0, 1023, &n) == 0) {
 			r->cpu = (int32_t)n;
+		} else if (strcmp(opt, "--cpus") == 0 && cpus(value, &r->cpu_milli) == 0) {
+			continue;
 		} else if (strcmp(opt, "--enforcer") == 0) {
 			uint32_t e = 0;
 			while (e < 4 && strcmp(value, enforcers[e]))
@@ -143,7 +176,22 @@ static int send_request(const struct request *r)
 			close(fd);
 		return -1;
 	}
-	if (send(fd, r, sizeof(*r), MSG_NOSIGNAL) != (ssize_t)sizeof(*r)) {
+	struct iovec iov = { (void *)(uintptr_t)r, sizeof(*r) };
+	union { char buf[CMSG_SPACE(3 * sizeof(int))]; struct cmsghdr align; } ctl = { 0 };
+	struct msghdr m = { .msg_iov = &iov, .msg_iovlen = 1 };
+
+	if (r->command == CMD_EXEC) {
+		const int io[3] = { STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO };
+
+		m.msg_control = ctl.buf;
+		m.msg_controllen = sizeof(ctl.buf);
+		struct cmsghdr *c = CMSG_FIRSTHDR(&m);
+		c->cmsg_level = SOL_SOCKET;
+		c->cmsg_type = SCM_RIGHTS;
+		c->cmsg_len = CMSG_LEN(sizeof(io));
+		memcpy(CMSG_DATA(c), io, sizeof(io));
+	}
+	if (sendmsg(fd, &m, MSG_NOSIGNAL) != (ssize_t)sizeof(*r)) {
 		perror("send");
 		close(fd);
 		return -1;
@@ -196,6 +244,10 @@ static int talk(const struct request *req)
 		struct pollfd ready = { .fd = fd, .events = POLLIN };
 
 		if (ppoll(&ready, 1, NULL, &open_mask) < 0) {
+			if (interrupted && req->command == CMD_EXEC) {
+				close(fd); /* the supervisor ends the program */
+				return 130;
+			}
 			if (interrupted) { /* Ctrl+C on `run` stops the container */
 				static struct request stop = { .command = CMD_STOP };
 				int s;
@@ -214,7 +266,7 @@ static int talk(const struct request *req)
 		}
 		if (log >= 0)
 			print_file(log);
-		if (r.text[0]) /* keep `run` output clean: status goes to stderr */
+		if (r.text[0]) /* keep program output clean: status goes to stderr */
 			fprintf(req->command == CMD_RUN || r.status ? stderr : stdout, "%s\n", r.text);
 		if (r.final)
 			break;
@@ -251,13 +303,17 @@ int main(int argc, char **argv)
 		if ((status = parse_start(&r, argc - 2, argv + 2)))
 			return status;
 		r.command = cmd[0] == 's' ? CMD_START : CMD_RUN;
-		if (r.command == CMD_RUN) {
-			struct sigaction sa = { .sa_handler = on_interrupt }; /* no SA_RESTART */
-			sigaction(SIGINT, &sa, NULL);
-			sigaction(SIGTERM, &sa, NULL);
-		}
+	} else if (strcmp(cmd, "exec") == 0 && argc > 3) {
+		if ((status = parse_exec(&r, argc - 3, argv + 3)))
+			return status;
+		r.command = CMD_EXEC;
 	} else {
 		return usage();
+	}
+	if (r.command == CMD_RUN || r.command == CMD_EXEC) {
+		struct sigaction sa = { .sa_handler = on_interrupt }; /* no SA_RESTART */
+		sigaction(SIGINT, &sa, NULL);
+		sigaction(SIGTERM, &sa, NULL);
 	}
 	return talk(&r);
 }

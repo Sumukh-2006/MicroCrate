@@ -11,13 +11,14 @@
 <img src="https://img.shields.io/badge/Linux_kernel_module-e08a1e?style=flat-square&logo=linux&logoColor=white" alt="Linux kernel module">
 <img src="https://img.shields.io/badge/Namespaces-444c56?style=flat-square" alt="Namespaces">
 <img src="https://img.shields.io/badge/cgroups_v2-444c56?style=flat-square" alt="cgroups v2">
+<img src="https://img.shields.io/badge/seccomp-444c56?style=flat-square" alt="seccomp">
 <img src="https://img.shields.io/badge/POSIX_threads-444c56?style=flat-square" alt="POSIX threads">
 
 </div>
 
 ## Watch it in under a minute
 
-https://github.com/user-attachments/assets/6a754a50-34c3-4fe3-9793-e1a8456e2445
+https://github.com/user-attachments/assets/5ab33a8d-bc2f-4dc2-9452-aba7b204d5df
 
 ## What it does
 
@@ -25,11 +26,20 @@ Ever wondered what Docker does underneath? MicroCrate is a small version built f
 
 <table>
   <tr>
-    <td width="33%" valign="top"><h3>Isolation</h3>Each container gets its own processes, hostname, network and file system, and only a few of root's powers.</td>
+    <td width="33%" valign="top"><h3>Isolation</h3>Each container gets its own processes, hostname, network and file system, only a few of root's powers and a filtered set of system calls.</td>
     <td width="33%" valign="top"><h3>Memory limits</h3>A kernel module watches the whole container: it warns at the soft limit and kills at the hard limit. Cgroups can do it instead.</td>
     <td width="33%" valign="top"><h3>Safe logging</h3>Output flows through a bounded buffer to disk. A slow disk slows the program down instead of losing lines.</td>
   </tr>
 </table>
+
+| Command | What it does |
+|---|---|
+| `start`, `run` | Start a container in the background, or wait for it to finish |
+| `exec` | Run another program inside a running container |
+| `ps`, `logs`, `stop` | List containers, read their output, stop them |
+| `--overlay` | Let containers share one file system, each with private changes |
+| `--cpus 0.5` | Cap CPU time. `--nice` sets priority instead |
+| `--soft-mib`, `--hard-mib` | Set the memory limits |
 
 ## See it work
 
@@ -78,7 +88,7 @@ cd MicroCrate
 make test
 ```
 
-This builds everything, starts a throwaway virtual machine with a real Ubuntu kernel, loads the module and runs all 45 tests inside. Your own system is never touched.
+This builds everything, starts a throwaway virtual machine with a real Ubuntu kernel, loads the module and runs all 72 tests inside. Your own system is never touched.
 
 ## Use it
 
@@ -93,9 +103,15 @@ sudo build/microcrate supervisor &
 mkdir -p box/bin && cp /bin/busybox box/bin/sh
 sudo build/microcrate run hello ./box /bin/sh -- -c 'echo hello from $$'
 sudo build/microcrate ps
+
+# Two containers from one file system, and a look inside the first
+sudo build/microcrate start one ./box /bin/sh --overlay -- -c 'echo hi > /note; while :; do :; done'
+sudo build/microcrate start two ./box /bin/sh --overlay --cpus 0.5 -- -c 'while :; do :; done'
+sudo build/microcrate exec one /bin/sh -- -c 'read x < /note; echo $x'
+sudo build/microcrate stop one; sudo build/microcrate stop two
 ```
 
-> **Scope:** a learning project. Root inside a container is still root on the host, with fewer powers, and system calls are not filtered. Don't run untrusted code in it.
+> **Scope:** a learning project. Root inside a container is still root on the host, with fewer powers. Don't run untrusted code in it.
 
 ## Who built it
 

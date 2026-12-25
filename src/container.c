@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "container.h"
+#include "seccomp.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -41,12 +42,27 @@ _Noreturn static void fail(const char *step)
 
 /* pivot_root swaps the root mount itself. Unlike chroot, there is no old root
  * left to climb back to. */
-static void enter_rootfs(const char *rootfs)
+static void enter_rootfs(const struct launch *l)
 {
+	const char *rootfs = l->req->rootfs;
+
 	/* systemd marks / as shared. Without this, our mounts would copy
 	 * themselves back to the host. */
 	TRY(mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL));
-	TRY(mount(rootfs, rootfs, NULL, MS_BIND | MS_REC, NULL)); /* must be a mount */
+	if (l->layer) {
+		/* The writable layer is a tmpfs that only this mount namespace can
+		 * see, so the kernel deletes it with the container. Nothing to clean
+		 * up, even after a crash. */
+		TRY(mount("tmpfs", l->layer, "tmpfs", MS_NOSUID | MS_NODEV, l->layer_opts));
+		TRY(chdir(l->layer));
+		TRY(mkdir("upper", 0755));
+		TRY(mkdir("work", 0755));
+		TRY(mkdir("root", 0755));
+		TRY(mount("overlay", "root", "overlay", MS_NODEV, l->overlay_opts));
+		rootfs = "root";
+	} else {
+		TRY(mount(rootfs, rootfs, NULL, MS_BIND | MS_REC, NULL)); /* must be a mount */
+	}
 	TRY(chdir(rootfs));
 	TRY(syscall(SYS_pivot_root, ".", ".")); /* stacks the old root on top */
 	TRY(umount2(".", MNT_DETACH));
@@ -119,6 +135,7 @@ static void drop_privileges(void)
 	}
 	TRY(syscall(SYS_capset, &head, caps));
 	TRY(prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0));
+	TRY(seccomp_install());
 }
 
 _Noreturn static void exec_program(char *const argv[])
@@ -160,6 +177,29 @@ _Noreturn static void run_init(pid_t main_pid, const sigset_t *all)
 	}
 }
 
+static void set_priority(int nice, int cpu)
+{
+	if (cpu >= 0) {
+		cpu_set_t set;
+
+		CPU_ZERO(&set);
+		CPU_SET(cpu, &set);
+		TRY(sched_setaffinity(0, sizeof(set), &set));
+	}
+	TRY(setpriority(PRIO_PROCESS, 0, nice));
+}
+
+static pid_t clone_into(uint64_t flags, int cgroup_fd)
+{
+	struct clone_args args = { .flags = flags, .exit_signal = SIGCHLD };
+
+	if (cgroup_fd >= 0) {
+		args.flags |= CLONE_INTO_CGROUP; /* never runs outside its limits */
+		args.cgroup = (uint64_t)cgroup_fd;
+	}
+	return (pid_t)syscall(SYS_clone3, &args, sizeof(args));
+}
+
 _Noreturn static void container_main(const struct launch *l)
 {
 	const struct request *r = l->req;
@@ -185,17 +225,10 @@ _Noreturn static void container_main(const struct launch *l)
 
 	TRY(setsid());
 	TRY(sethostname(r->id, strlen(r->id)));
-	if (r->cpu >= 0) {
-		cpu_set_t set;
-
-		CPU_ZERO(&set);
-		CPU_SET(r->cpu, &set);
-		TRY(sched_setaffinity(0, sizeof(set), &set));
-	}
-	TRY(setpriority(PRIO_PROCESS, 0, r->nice));
+	set_priority(r->nice, r->cpu);
 	if (!r->host_net)
 		raise_loopback();
-	enter_rootfs(r->rootfs);
+	enter_rootfs(l);
 	mount_system_dirs();
 	drop_privileges();
 
@@ -215,19 +248,58 @@ _Noreturn static void container_main(const struct launch *l)
 
 pid_t container_clone(const struct launch *l)
 {
-	struct clone_args args = {
-		.flags = CLONE_NEWPID | CLONE_NEWNS | CLONE_NEWUTS | CLONE_NEWIPC |
-			 (l->req->host_net ? 0 : CLONE_NEWNET),
-		.exit_signal = SIGCHLD,
-	};
-
-	if (l->cgroup_fd >= 0) {
-		args.flags |= CLONE_INTO_CGROUP; /* never runs outside its limits */
-		args.cgroup = (uint64_t)l->cgroup_fd;
-	}
-
-	long pid = syscall(SYS_clone3, &args, sizeof(args));
+	pid_t pid = clone_into(CLONE_NEWPID | CLONE_NEWNS | CLONE_NEWUTS | CLONE_NEWIPC |
+			       (l->req->host_net ? 0 : CLONE_NEWNET), l->cgroup_fd);
 	if (pid == 0)
 		container_main(l);
-	return (pid_t)pid;
+	return pid;
+}
+
+/*
+ * Joining a PID namespace only affects children, so it takes two processes: a
+ * helper that joins, and a child of the helper that is truly inside.
+ */
+_Noreturn static void helper_main(const struct entry *e)
+{
+	enum { PIDFD = REPORT_FD + 1, CGROUP };
+	int status;
+
+	/* The helper never calls exec, so nothing closes its copies of the
+	 * supervisor's descriptors for us. Sources are above CGROUP. */
+	if (dup3(e->report_fd, REPORT_FD, O_CLOEXEC) < 0)
+		_exit(126);
+	TRY(dup3(e->pidfd, PIDFD, O_CLOEXEC));
+	if (e->cgroup_fd >= 0)
+		TRY(dup3(e->cgroup_fd, CGROUP, O_CLOEXEC));
+	else
+		close(CGROUP);
+	for (int i = 0; i < 3; i++)
+		TRY(dup2(e->io[i], i));
+	TRY(syscall(SYS_close_range, CGROUP + 1, ~0U, 0));
+
+	TRY(setns(PIDFD, CLONE_NEWPID | CLONE_NEWNS | CLONE_NEWUTS | CLONE_NEWIPC | CLONE_NEWNET));
+	pid_t pid = clone_into(0, e->cgroup_fd >= 0 ? CGROUP : -1);
+	TRY(pid);
+	if (pid == 0) {
+		prctl(PR_SET_PDEATHSIG, SIGKILL);
+		TRY(setsid()); /* no controlling terminal */
+		set_priority(e->nice, e->cpu);
+		drop_privileges();
+		exec_program(e->argv);
+	}
+
+	/* Let go of the caller's pipes, so they close when the program ends. */
+	TRY(syscall(SYS_close_range, 0, ~0U, 0));
+	while (waitpid(pid, &status, 0) < 0)
+		if (errno != EINTR)
+			_exit(126);
+	_exit(WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status));
+}
+
+pid_t container_enter(const struct entry *e)
+{
+	pid_t pid = clone_into(0, -1);
+	if (pid == 0)
+		helper_main(e);
+	return pid;
 }
