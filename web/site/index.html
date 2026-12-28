@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MicroCrate: try to break out of a container</title>
+<meta name="description" content="A real Linux machine runs in this page, with MicroCrate on it. Seal a program in a crate, try to escape, and fill it until it bursts.">
+<meta name="theme-color" content="#ffd21f">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23ffd21f'/%3E%3Cpath d='M5 8h22v16H5z' fill='%23fff' stroke='%23000' stroke-width='3'/%3E%3Cpath d='M6.5 17h19v5.5h-19z' fill='%2319c3ff'/%3E%3C/svg%3E">
+<link rel="preload" href="fonts/roboto-flex.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" aria-hidden="true" style="position:absolute"><filter id="warp" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency=".006 .022" numOctaves="1" seed="4"/><feDisplacementMap in="SourceGraphic" scale="16" xChannelSelector="R" yChannelSelector="G"/></filter></svg>
+<canvas id="hold" aria-hidden="true"></canvas>
+<a class="skip" href="#play">Skip to the terminal</a>
+<p id="tag" aria-hidden="true" hidden></p>
+
+<nav aria-label="Stops">
+  <button id="prev" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4 6.5 10l6 6"/></svg><span>Back</span></button>
+  <div class="links"><a href="#pack">Pack</a><a href="#views">Two views</a><a href="#escape">Escape</a><a href="#fill">Fill it</a><a href="#split">Split it</a><a href="#play">Play</a></div>
+  <button id="next" type="button"><span>Next</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.5 4l6 6-6 6"/></svg></button>
+  <button id="tour-here" type="button">Tour</button>
+</nav>
+
+<div id="alarm" role="alert" hidden><p></p><button type="button">Restart the machine</button></div>
+
+<main>
+<section id="pack" data-stop>
+  <div class="tile head"><h1 class="kinetic" data-cap=".3"><span class="line">Put it in</span> <span class="line">a crate</span></h1></div>
+  <div class="tile window" data-window></div>
+  <div class="tile lead"><p>MicroCrate is a small version of what Docker does underneath. This page starts a real Linux machine in your browser and runs it there.</p>
+    <p class="keys">Press <kbd>←</kbd> <kbd>→</kbd> to go one stop at a time.</p></div>
+  <div class="tile white act"><form id="seal">
+      <label for="name">Name your crate</label>
+      <div class="row"><input id="name" value="mango" maxlength="12" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="go">Seal it</button></div>
+    </form>
+    <p id="sealed" class="say" role="status"></p>
+    <div id="loading"><div class="bar"><i></i></div><p>Loading the machine</p></div>
+    <button id="tour" type="button">Take the tour</button></div>
+</section>
+
+<section id="views" data-stop>
+  <div class="tile window" data-window></div>
+  <div class="tile head"><h2 class="kinetic" data-cap=".125"><span class="line">Two</span> <span class="line">worlds</span></h2></div>
+  <div class="tile told"><p>From the ship, your program is one of many. Step inside and it can see only its own crate. Even its number changes.</p>
+    <div class="switch" role="group" aria-label="Where to look from"><button type="button" data-view="outside" aria-pressed="true">From the ship</button><button type="button" data-view="inside" aria-pressed="false">Inside the crate</button></div></div>
+  <div class="tile fact"><h3>This place is called</h3><p id="f-name" class="huge">…</p></div>
+  <div class="tile fact"><h3>Folders at the top</h3><p id="f-files">…</p></div>
+  <div class="tile list"><table><caption id="seen">Programs it can see</caption><thead><tr><th>Number</th><th>Program</th><th>Crate</th></tr></thead><tbody id="procs"></tbody></table></div>
+</section>
+
+<section id="escape" data-stop>
+  <div class="tile head"><h2 class="kinetic" data-cap=".2"><span class="line">Break</span> <span class="line">out</span></h2></div>
+  <div class="tile window" data-window></div>
+  <div class="tile told"><p>Grab the yellow program and throw it at a wall, or pick a way out below. Each one really runs inside your crate, as its most powerful user.</p><p id="score" role="status">0 of 5 ways tried.</p></div>
+  <div id="tries" class="tries"></div>
+</section>
+
+<section id="fill" data-stop>
+  <div class="tile head"><h2 class="kinetic" data-cap=".34"><span class="line">Fill it</span></h2></div>
+  <div class="tile window" data-window></div>
+  <div class="tile told"><p>The water is memory. This program holds as much as you tell it to, and the page floods with it. MicroCrate warns at 24 MiB and stops the crate above 40.</p></div>
+  <div class="tile white dial"><label for="want">Memory to hold <output id="wanted">2 MiB</output></label>
+    <input id="want" type="range" min="2" max="52" value="2">
+    <p id="held" class="say big" role="status">Holding 2 MiB</p>
+    <pre id="kernel" hidden></pre>
+    <button id="refill" type="button" class="go" hidden>Seal a new crate</button></div>
+  <i class="rule" style="--at:24"><b>Warn at 24</b></i><i class="rule" style="--at:40"><b>Stop at 40</b></i>
+  <div id="warp-pane" aria-hidden="true"></div><canvas id="water" aria-hidden="true"></canvas>
+</section>
+
+<section id="split" data-stop>
+  <div class="tile window" data-window></div>
+  <div class="tile head"><h2 class="kinetic" data-cap=".15"><span class="line">Hide it</span> <span class="line">in halves</span></h2></div>
+  <div class="tile told"><p>Two programs in one crate each want 24 MiB. Neither passes the 40 MiB limit alone. Together they do.</p>
+    <button id="halves" type="button" class="go">Start both programs</button>
+    <p id="caught" class="say" role="status">My first version watched only the program that starts first, so this trick worked.</p></div>
+  <div class="tile old"><h3>What my first version counted</h3><p class="count"><output id="n-old">0</output><span>MiB</span></p></div>
+  <div class="tile sum" id="meter"><h3>What it counts now</h3><p class="count"><output id="n-sum">0</output><span>MiB</span></p>
+    <div class="stack"><b id="b-1"></b><b id="b-2"></b><b id="b-3"></b><i></i></div>
+    <p class="key"><span>First program <output id="n-1">0</output></span><span>Second program <output id="n-2">0</output></span></p></div>
+</section>
+
+<section id="play" data-stop>
+  <div class="tile term">
+    <div id="chips" class="chips" role="group" aria-label="Commands to try"></div>
+    <div id="screen" tabindex="0" role="log" aria-label="Terminal output"><div id="log"></div>
+      <form id="prompt"><label for="cmd" id="cwd">/ #</label><input id="cmd" aria-label="Type a command" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go"></form></div>
+    <div class="tools"><p class="keys"><kbd>↑</kbd> <kbd>↓</kbd> earlier commands</p><button id="stop" type="button" disabled>Stop the command</button><button id="clear" type="button">Clear</button><button id="restart" type="button">Restart the machine</button></div>
+  </div>
+  <div class="tile head"><h2 class="kinetic" data-cap=".17"><span class="line">Your</span> <span class="line">ship</span></h2><p>This is a terminal on the machine. Crates you start here land in the hold.</p></div>
+  <div class="tile window" data-window></div>
+</section>
+</main>
+<footer>
+  <div class="tile"><h3>What is real here</h3>
+    <p>The kernel, the crates and every number come from Linux 6.12 running in the <a href="https://github.com/copy/v86">v86</a> emulator, on your device. All 72 of MicroCrate’s tests pass on the same kernel.</p></div>
+  <div class="tile"><h3>What it is not</h3><p>It is a learning project. Do not run code you do not trust in it.</p></div>
+  <div class="tile"><h3>Look underneath</h3><p><a href="https://github.com/Sumukh-2006/MicroCrate">Read the code</a><br><a href="https://github.com/Sumukh-2006/MicroCrate/blob/main/docs/DESIGN.md">How it was designed</a><br><a href="https://github.com/Sumukh-2006/MicroCrate/tree/main/web">Rebuild this machine, with the source of Linux and BusyBox</a></p></div>
+  <div class="tile"><h3>Built by</h3><p><a href="https://github.com/Sumukh-2006">Sumukh Shandilya</a></p></div>
+</footer>
+<noscript><p class="skip" style="top:0">This page needs JavaScript to run the machine.</p></noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>

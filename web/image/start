@@ -1,0 +1,27 @@
+#!/bin/busybox sh
+# The first process of the machine in the page. With mode=test it runs the tests.
+/bin/busybox --install -s /bin; export PATH=/bin:/mc
+mount -t proc p /proc; mount -t sysfs s /sys; mount -t devtmpfs d /dev 2>/dev/null
+mount -t cgroup2 c /sys/fs/cgroup; mount --make-rshared /; mkdir /tmp /run; ifconfig lo up
+cd /mc
+if grep -q mode=test /proc/cmdline; then sh ./integration.sh; echo "RESULT=$?"; exec sleep 99999; fi
+
+export MICROCRATE_DIR=/run/mc
+hostname ship; touch /host-marker
+insmod ./microcrate_monitor.ko; insmod ./overlay.ko
+for r in /box /tank; do
+	mkdir -p $r/bin $r/tmp; cp /bin/busybox $r/bin/
+	for t in cat chroot echo grep hostname id insmod kill ls mkdir mount ps reboot rm seq sh sleep touch true vi wc; do ln -s busybox $r/bin/$t; done
+done
+cp memory_hog cpu_hog escape syscalls microcrate_monitor.ko /box/
+cp tank /tank/; echo 2 > /tank/want
+microcrate supervisor >/run/supervisor.log 2>&1 &
+until microcrate ps >/dev/null 2>&1; do sleep 0.1; done
+
+# ttyS0 is the visitor's terminal, ttyS1 the page's own line, ttyS2 the kernel log.
+cd /
+while :; do setsid sh /mc/agent </dev/ttyS1 >/dev/ttyS1 2>&1; sleep 0.2; done &
+stty -F /dev/ttyS2 raw; cat /dev/kmsg >/dev/ttyS2 &
+echo READY >/dev/ttyS2
+# In the foreground: a shell started with & ignores Ctrl+C, and so would the visitor's.
+while :; do setsid cttyhack sh /mc/term; sleep 0.2; done
