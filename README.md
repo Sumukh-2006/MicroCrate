@@ -14,11 +14,28 @@
 <img src="https://img.shields.io/badge/seccomp-444c56?style=flat-square" alt="seccomp">
 <img src="https://img.shields.io/badge/POSIX_threads-444c56?style=flat-square" alt="POSIX threads">
 
+<br><br>
+
+**[Try it in your browser](https://microcrate.vercel.app/)**
+
 </div>
 
 ## Watch how it works
 
-https://github.com/user-attachments/assets/5d107193-100f-4eab-a8f5-a59a8417056c
+https://github.com/user-attachments/assets/1b1b94da-5f8b-4d99-93a1-c377955f309b
+
+## Try it in your browser
+
+<a href="https://microcrate.vercel.app/"><img src="docs/assets/site.webp" width="100%" alt="The MicroCrate website: a box to name a container, beside a drawing of it running with its two processes"></a>
+
+[**microcrate.vercel.app**](https://microcrate.vercel.app/) runs a real Linux machine in the page, with MicroCrate and its kernel module on it. Nothing to install.
+
+- Start a container and see what it sees
+- Try five ways to break out
+- Use too much memory and watch the kernel module stop it
+- Use a shell on the machine, or take the guided tour
+
+The machine is Linux 6.12 for 32-bit x86, running in the [v86](https://github.com/copy/v86) emulator. All 72 tests pass on it too. `web/build.sh` builds everything from source with Docker.
 
 ## What it does
 

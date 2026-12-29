@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MicroCrate: try a container in your browser</title>
+<meta name="description" content="MicroCrate is a small container runtime. A real Linux machine runs in this page, so you can start a container, look inside it, try to escape and test its memory limit.">
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='3' y='7' width='26' height='18' rx='3' fill='%230d5c75'/%3E%3Cpath d='M10 11v10M16 11v10M22 11v10' stroke='%23fff' stroke-width='2.4'/%3E%3C/svg%3E">
+<link rel="preload" href="fonts/roboto-flex.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#play">Skip to the terminal</a>
+<header>
+  <a class="brand" href="#pack"><svg viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="7" width="26" height="18" rx="3"/><path d="M10 11v10M16 11v10M22 11v10"/></svg>MicroCrate</a>
+  <nav aria-label="Sections"><a href="#pack">Start</a><a href="#views">Isolation</a><a href="#escape">Escape</a><a href="#fill">Memory limit</a><a href="#split">Shared limit</a><a href="#play">Terminal</a></nav>
+  <button id="tour-here" type="button" class="quiet">Guide me</button>
+  <a class="code" href="https://github.com/Sumukh-2006/MicroCrate">GitHub</a>
+</header>
+<canvas id="hold" aria-hidden="true"></canvas>
+<p id="tag" aria-hidden="true" hidden></p>
+<div id="alarm" role="alert" hidden><p></p><button type="button">Restart the machine</button></div>
+
+<main>
+<section id="pack" data-stop>
+  <div class="text">
+    <h1>See how a container works</h1>
+    <p class="lead">MicroCrate is a small version of what Docker does underneath. A real Linux machine runs in this page, so you can try it here.</p>
+    <form id="seal">
+      <label for="name">Name your container</label>
+      <div class="row"><input id="name" value="mango" maxlength="12" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="go">Start it</button></div>
+    </form>
+    <div class="status"><div id="loading"><div class="bar"><i></i></div><p>Loading the machine</p></div><p id="sealed" class="say" role="status"></p></div>
+    <button id="tour" type="button" class="link">New to containers? Take the guided tour</button>
+  </div>
+  <div class="window" data-window></div>
+</section>
+
+<section id="views" data-stop>
+  <div class="text">
+    <h2>It gets its own view of the system</h2>
+    <p class="lead">Switch sides and compare. From inside, the program sees only itself.</p>
+    <div class="switch" role="group" aria-label="Where to look from"><button type="button" data-view="outside" aria-pressed="true">On the machine</button><button type="button" data-view="inside" aria-pressed="false">Inside the container</button></div>
+    <dl><dt>Computer name</dt><dd id="f-name">…</dd><dt>Folders</dt><dd id="f-files">…</dd></dl>
+    <div class="scroll" tabindex="0" role="region" aria-labelledby="seen"><table><caption id="seen">Programs it can see</caption><thead><tr><th>Number</th><th>Program</th><th>Container</th></tr></thead><tbody id="procs"></tbody></table></div>
+  </div>
+  <div class="window" data-window></div>
+</section>
+
+<section id="escape" data-stop>
+  <div class="text">
+    <h2>Try to break out</h2>
+    <p class="lead">Pick an attack. Each one really runs inside your container, as its root user.</p>
+    <div id="tries"></div>
+    <p id="score" class="say" role="status">0 of 5 tried.</p>
+  </div>
+  <div class="window" data-window></div>
+</section>
+
+<section id="fill" data-stop>
+  <div class="text">
+    <h2>Push it past its memory limit</h2>
+    <p class="lead">Drag the slider to make the program use more memory. MicroCrate warns at 24 MiB and stops the container above 40.</p>
+    <div class="dial"><label for="want">Memory to use <output id="wanted">2 MiB</output></label>
+      <input id="want" type="range" min="2" max="52" value="2">
+      <div class="ticks" aria-hidden="true"><span style="--at:24">Warning, 24</span><span style="--at:40">Limit, 40</span></div></div>
+    <p id="held" class="say" role="status">Using 2 MiB</p>
+    <button id="refill" type="button" class="go" hidden>Start a new container</button>
+    <pre id="kernel" hidden></pre>
+  </div>
+  <div class="window" data-window></div>
+</section>
+
+<section id="split" data-stop>
+  <div class="text">
+    <h2>Two programs, one limit</h2>
+    <p class="lead">Two programs in one container each use 24 MiB. Alone, each is under the 40 MiB limit. Together they are over it.</p>
+    <button id="halves" type="button" class="go">Start both programs</button>
+    <div class="meters">
+      <div class="old"><h3>My first version counted <span><output id="n-old">0</output> MiB</span></h3><div class="stack"><b id="b-old"></b><i></i></div></div>
+      <div class="sum" id="meter"><h3>MicroCrate now counts <span><output id="n-sum">0</output> MiB</span></h3><div class="stack"><b id="b-1"></b><b id="b-2"></b><b id="b-3"></b><i></i></div>
+        <p class="key"><span>First program <output id="n-1">0</output></span><span>Second program <output id="n-2">0</output></span><span>Limit 40</span></p></div>
+    </div>
+    <p id="caught" class="say" role="status">My first version watched only the program that starts first, so it missed this.</p>
+  </div>
+  <div class="window" data-window></div>
+</section>
+
+<section id="play" data-stop>
+  <div class="text">
+    <h2>Use it yourself</h2>
+    <p class="lead">This is a real terminal on the machine. Pick a command or type your own.</p>
+    <div id="chips" role="group" aria-label="Commands to try"></div>
+    <div class="term">
+      <div id="screen" tabindex="0" role="log" aria-label="Terminal output"><div id="log"></div>
+        <form id="prompt"><label for="cmd" id="cwd">/ #</label><input id="cmd" aria-label="Type a command" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go"></form></div>
+    </div>
+    <div class="tools"><button id="stop" type="button" class="quiet" disabled>Stop the command</button><button id="clear" type="button" class="quiet">Clear</button><button id="restart" type="button" class="quiet">Restart the machine</button></div>
+  </div>
+</section>
+</main>
+<footer>
+  <p>Every number here comes from Linux 6.12, running on your device in the <a href="https://github.com/copy/v86">v86</a> emulator. All 72 of MicroCrate’s tests pass on the same kernel. It is a learning project, so do not run code you do not trust in it.</p>
+  <ul><li><a href="https://github.com/Sumukh-2006/MicroCrate">Read the code</a></li><li><a href="https://github.com/Sumukh-2006/MicroCrate/blob/main/docs/DESIGN.md">How it was designed</a></li><li><a href="https://github.com/Sumukh-2006/MicroCrate/tree/main/web">Rebuild this machine, with the source of Linux and BusyBox</a></li></ul>
+  <p>Built by <a href="https://github.com/Sumukh-2006">Sumukh Shandilya</a></p>
+</footer>
+<div id="pager" role="group" aria-label="Move between sections">
+  <button id="prev" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4 6.5 10l6 6"/></svg><span>Back</span></button>
+  <p id="where"></p>
+  <button id="next" type="button"><span>Next</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.5 4l6 6-6 6"/></svg></button>
+</div>
+<noscript><p class="skip" style="top:0">This page needs JavaScript to run the machine.</p></noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>

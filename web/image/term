@@ -1,0 +1,8 @@
+# The visitor's shell. The page has its own input line, so this one does not echo.
+# \001 folder \002 tells the page that it is ready for the next command.
+stty -echo
+trap 'echo; exec sh /mc/term' INT
+while printf '\001%s\002' "$PWD"; IFS= read -r line; do
+	# A mistake inside eval would end this shell, so check the grammar first.
+	if sh -n -c "$line"; then eval "$line"; fi
+done

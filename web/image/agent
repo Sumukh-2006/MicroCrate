@@ -1,0 +1,6 @@
+# Runs what the page asks for: "number command" in, output and \001number status\002 out.
+stty raw -echo
+while IFS=' ' read -r n line; do
+	eval "$line" </dev/null 2>&1
+	printf '\001%s %s\002' "$n" "$?"
+done

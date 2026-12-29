@@ -22,6 +22,8 @@
 #define ARCH AUDIT_ARCH_X86_64
 #elif defined(__aarch64__)
 #define ARCH AUDIT_ARCH_AARCH64
+#elif defined(__i386__)
+#define ARCH AUDIT_ARCH_I386
 #else
 #error "add this architecture's AUDIT_ARCH value"
 #endif
@@ -43,7 +45,10 @@ static const int blocked[] = {
 	SYS_move_mount, SYS_fsopen, SYS_fsconfig, SYS_fsmount, SYS_fspick, SYS_mount_setattr,
 	/* loading code into the kernel */
 	SYS_init_module, SYS_finit_module, SYS_delete_module, SYS_kexec_load,
-	SYS_kexec_file_load, SYS_bpf,
+#ifdef SYS_kexec_file_load /* 32-bit x86 has none */
+	SYS_kexec_file_load,
+#endif
+	SYS_bpf,
 	/* large attack surface, rarely needed */
 	SYS_perf_event_open, SYS_userfaultfd, SYS_io_uring_setup, SYS_io_uring_enter,
 	SYS_io_uring_register,
@@ -54,6 +59,10 @@ static const int blocked[] = {
 	SYS_settimeofday, SYS_clock_settime, SYS_adjtimex, SYS_clock_adjtime,
 #ifdef __x86_64__
 	SYS_iopl, SYS_ioperm,
+#endif
+#ifdef __i386__
+	/* older and 64-bit-time versions of the calls above */
+	SYS_iopl, SYS_ioperm, SYS_umount, SYS_stime, SYS_clock_settime64, SYS_clock_adjtime64,
 #endif
 };
 

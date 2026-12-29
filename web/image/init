@@ -1,0 +1,6 @@
+#!/bin/busybox sh
+# pivot_root cannot leave the initramfs, so move onto a normal mount first.
+/bin/busybox mkdir /new
+/bin/busybox mount -t tmpfs -o size=900m t /new
+/bin/busybox cp -a /bin /proc /sys /dev /mc /new/
+exec /bin/busybox switch_root /new /mc/start

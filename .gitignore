@@ -26,3 +26,9 @@ logs/
 *.swp
 *~
 .vscode/
+
+# Built for the web page
+web/build/
+web/site/vm/
+web/site/.vercel
+.env*
