@@ -145,7 +145,7 @@ nav a[aria-current] { color: var(--ink); border-bottom-color: var(--sea); }
 .card:focus-visible { outline: 0; }
 
 @media (max-width: 1080px) { :root { --edge: 28px; } .text { padding-right: 36px; } nav a { padding: 0 9px; } .code { display: none; } .switch button { padding-inline: 12px; } }
-@media (max-height: 800px) and (min-width: 861px) { :root { --foot: 58px; --top: 58px; } .text { gap: 16px; padding-block: calc(var(--top) + 18px) calc(var(--foot) + 18px); } .lead { margin-top: -6px; } .scroll { max-height: 200px; } .try button { min-height: 40px; padding-block: 7px; } .verdict { padding-bottom: 12px; gap: 8px; } code { padding-block: 7px; } .meters { gap: 18px; } #screen { height: 40svh; min-height: 200px; } }
+@media (max-height: 800px) and (min-width: 861px) { :root { --foot: 58px; --top: 58px; } .text { gap: 16px; padding-block: calc(var(--top) + clamp(18px, (100svh - 702px) * .6, 60px)) calc(var(--foot) + 18px); } .lead { margin-top: -6px; } .scroll { max-height: 200px; } .try button { min-height: 40px; padding-block: 7px; } .verdict { padding-bottom: 12px; gap: 8px; } code { padding-block: 7px; } .meters { gap: 18px; } #screen { height: 40svh; min-height: 200px; } }
 @media (max-width: 860px) {
   :root { --edge: 20px; --top: 54px; --foot: 60px; --view: 30svh; }
   body.touring { --view: 24svh; }
