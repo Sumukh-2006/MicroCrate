@@ -22,17 +22,17 @@
 
 ## Watch how it works
 
-https://github.com/user-attachments/assets/e5c6e8a7-82c0-4013-8707-70083359c828
+https://github.com/user-attachments/assets/1b1b94da-5f8b-4d99-93a1-c377955f309b
 
 ## Try it in your browser
 
-<a href="https://microcrate.vercel.app/"><img src="docs/assets/site.webp" width="100%" alt="The MicroCrate website: a box to name a crate, beside a drawing of the running container and its two processes"></a>
+<a href="https://microcrate.vercel.app/"><img src="docs/assets/site.webp" width="100%" alt="The MicroCrate website: a box to name a container, beside a drawing of it running with its two processes"></a>
 
 [**microcrate.vercel.app**](https://microcrate.vercel.app/) runs a real Linux machine in the page, with MicroCrate and its kernel module on it. Nothing to install.
 
-- Seal a program in a container and see what it sees
+- Start a container and see what it sees
 - Try five ways to break out
-- Fill it with memory until the kernel module stops it
+- Use too much memory and watch the kernel module stop it
 - Use a shell on the machine, or take the guided tour
 
 The machine is Linux 6.12 for 32-bit x86, running in the [v86](https://github.com/copy/v86) emulator. All 72 tests pass on it too. `web/build.sh` builds everything from source with Docker.
