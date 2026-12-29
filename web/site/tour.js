@@ -26,7 +26,7 @@ export function tour(steps, lid = () => 0) {
   let opener = null;
   let fresh = true;
   const target = () => document.querySelector(val(steps[at].target));
-  const small = () => innerWidth <= 800;
+  const small = () => innerWidth <= 860;
   const put = (e, t) => e.textContent !== t && (e.textContent = t);
 
   function fill() { // the words may change while a step is open, for example once the power is off
